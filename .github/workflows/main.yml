@@ -12,47 +12,65 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: "temurin"
-          java-version: "17"
-
-      - name: Configure Android SDK
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-
-      - name: Stage existing www assets
+      - name: Verify www/index.html and stage assets
         run: |
           test -f www/index.html
           rm -rf /tmp/web_stage
           mkdir -p /tmp/web_stage
           cp -r www/. /tmp/web_stage/
 
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Temurin JDK 21
+        id: java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Pin Gradle & SDK environment
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ORG_GRADLE_JAVA_HOME=${{ steps.java.outputs.path }}" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
       - name: Initialize Capacitor Android project
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
           npx cap init "MEGA-SILHOUETTE" "com.example.megasilhouette" --web-dir www
-          npx cap add android
           rm -rf www
           mkdir -p www
           cp -r /tmp/web_stage/. www/
-          npx cap copy android
+          npx cap add android
+          npx cap sync android
+
+      - name: Lock Android manifest to landscape
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          text = p.read_text(encoding="utf-8")
+          if 'android:screenOrientation=' not in text:
+              text = text.replace(
+                  'android:launchMode="singleTask"',
+                  'android:launchMode="singleTask"\n            android:screenOrientation="landscape"',
+                  1,
+              )
+          p.write_text(text, encoding="utf-8")
+          PY
 
       - name: Build debug APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
